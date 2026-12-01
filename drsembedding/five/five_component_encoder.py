@@ -77,8 +77,9 @@ class FiveComponentConfig:
     use_semantic: bool = True
     use_text: bool = True
     # Cosine similarity logit temperature scaling: logits = (sim_a - sim_b) / temperature
-    temperature: float = 1.0
-    learnable_temperature: bool = False
+    #Change here to select temperature mode
+    temperature: float = 0.7
+    learnable_temperature: bool = True
 
     def total_component_dim(self) -> int:
         """Calculate total dimension from enabled components."""
