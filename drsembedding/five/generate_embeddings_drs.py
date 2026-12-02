@@ -140,7 +140,6 @@ class InferenceModel:
             # Clone inference tensors (e.g., from frozen SBERT)
             if comp.is_inference():
                 comp = comp.clone()
-            comp_norm = F.normalize(comp, p=2, dim=-1)
             weighted_components.append(comp * weights[i])
 
         # Concatenate and fuse

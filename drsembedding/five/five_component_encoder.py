@@ -893,13 +893,19 @@ class FiveComponentModel(nn.Module):
             self.text_encoder = None
 
 
-        self.component_weights = nn.Parameter(torch.tensor([
-            1.0,  # temporal
-            2.0,  # logical (most important!)
-            1.0,  # participant
-            1.0,  # semantic
-            1.0,  # text
-        ]))
+        init_weights = []
+        if self.temporal_encoder is not None:
+            init_weights.append(1.0)
+        if self.logical_encoder is not None:
+            init_weights.append(2.0)  # logical (most important!)
+        if self.participant_encoder is not None:
+            init_weights.append(1.0)
+        if self.semantic_encoder is not None:
+            init_weights.append(1.0)
+        if self.text_encoder is not None:
+            init_weights.append(1.0)
+
+        self.component_weights = nn.Parameter(torch.tensor(init_weights, dtype=torch.float32))
 
         # new fusion layer
         total_dim = config.total_component_dim()
@@ -1008,7 +1014,6 @@ class FiveComponentModel(nn.Module):
             # Clone inference tensors (e.g., from frozen SBERT)
             if comp.is_inference():
                 comp = comp.clone()
-            weights = F.softmax(self.component_weights, dim=0)
             weighted_components.append(comp * weights[i])
 
         # Concatenate and fuse
