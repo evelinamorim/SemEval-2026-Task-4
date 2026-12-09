@@ -910,6 +910,7 @@ class FiveComponentModel(nn.Module):
         # new fusion layer
         total_dim = config.total_component_dim()
         self.fusion = nn.Sequential(
+            nn.Dropout(config.dropout),
             nn.Linear(total_dim, config.hidden_dim),
             nn.ReLU(),
             nn.Dropout(config.dropout),

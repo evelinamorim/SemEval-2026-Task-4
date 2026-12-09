@@ -108,6 +108,8 @@ class FiveComponentTrainer:
             scheduler: Optional[optim.lr_scheduler._LRScheduler] = None,
             device: str = 'cpu',
             checkpoint_dir: str = './checkpoints_five',
+            grad_accum_steps: int = 32,
+            max_steps: Optional[int] = None,
     ):
         self.model = model
         self.train_dataset = train_dataset
@@ -117,6 +119,8 @@ class FiveComponentTrainer:
         self.device = device
         self.checkpoint_dir = Path(checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        self.grad_accum_steps = max(1, grad_accum_steps)
+        self.max_steps = max_steps
 
         # History
         self.history = {
@@ -142,11 +146,11 @@ class FiveComponentTrainer:
         indices = list(range(len(self.train_dataset)))
         np.random.shuffle(indices)
 
-        for idx in indices:
-            item = self.train_dataset[idx]
+        self.optimizer.zero_grad()
+        optimizer_steps = 0
 
-            # Forward pass
-            self.optimizer.zero_grad()
+        for step, idx in enumerate(indices, start=1):
+            item = self.train_dataset[idx]
 
             output = self.model(
                 item['anchor'],
@@ -154,23 +158,27 @@ class FiveComponentTrainer:
                 item['story_b'],
             )
 
-            # Compute loss
             label = torch.tensor([float(item['label'])], device=self.device)
-            loss = F.binary_cross_entropy_with_logits(output['logits'], label)
+            raw_loss = F.binary_cross_entropy_with_logits(output['logits'], label)
 
-            # Backward pass
-            loss.backward()
+            (raw_loss / self.grad_accum_steps).backward()
 
-            # Gradient clipping
-            torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
-
-            self.optimizer.step()
-
-            # Track metrics
-            total_loss += loss.item()
+            total_loss += raw_loss.item()
             pred = (output['logits'] > 0).float()
             total_correct += (pred == label).sum().item()
             total_samples += 1
+
+            is_accum_boundary = (step % self.grad_accum_steps == 0)
+            is_last = (step == len(indices))
+
+            if is_accum_boundary or is_last:
+                torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
+                self.optimizer.step()
+                self.optimizer.zero_grad()
+                optimizer_steps += 1
+
+                if self.max_steps is not None and optimizer_steps >= self.max_steps:
+                    break
 
         return total_loss / total_samples, total_correct / total_samples
 
@@ -358,6 +366,9 @@ def main():
     parser.add_argument('--epochs', type=int, default=50, help='Number of epochs')
     parser.add_argument('--lr', type=float, default=1e-3, help='Learning rate')
     parser.add_argument('--dropout', type=float, default=0.1, help='Dropout rate')
+    parser.add_argument('--weight_decay', type=float, default=0.05, help='Weight decay for AdamW')
+    parser.add_argument('--grad_accum_steps', type=int, default=32, help='Effective batch size via gradient accumulation')
+    parser.add_argument('--max_steps', type=int, default=None, help='Max optimizer steps per epoch (optional)')
     parser.add_argument('--patience', type=int, default=10, help='Early stopping patience')
     parser.add_argument('--val_split', type=float, default=0.1, help='Validation split')
     parser.add_argument('--val_data', type=str, default=None, help='Separate validation JSONL (overrides val_split)')
@@ -478,7 +489,7 @@ def main():
     optimizer = optim.AdamW(
         filter(lambda p: p.requires_grad, model.parameters()),
         lr=args.lr,
-        weight_decay=0.01,
+        weight_decay=args.weight_decay,
     )
 
     scheduler = optim.lr_scheduler.ReduceLROnPlateau(
@@ -494,6 +505,8 @@ def main():
         scheduler=scheduler,
         device=device,
         checkpoint_dir=args.checkpoint_dir,
+        grad_accum_steps=args.grad_accum_steps,
+        max_steps=args.max_steps,
     )
 
     # Train
