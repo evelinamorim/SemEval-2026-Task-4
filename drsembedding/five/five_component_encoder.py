@@ -864,9 +864,13 @@ class FiveComponentModel(nn.Module):
         self.config = config
         self.device = device
 
-        original_text_dim = config.text_dim
+    # Initialize components
+        if config.use_text and HAS_SENTENCE_TRANSFORMERS:
+            self.text_encoder = TextEncoder(config, device)
+        else:
+            self.text_encoder = None
 
-        # Initialize components
+        # Initialize remaining components
         if config.use_temporal:
             self.temporal_encoder = TemporalGraphEncoder(config)
         else:
@@ -886,11 +890,6 @@ class FiveComponentModel(nn.Module):
             self.semantic_encoder = SemanticRoleEncoder(config)
         else:
             self.semantic_encoder = None
-
-        if config.use_text and HAS_SENTENCE_TRANSFORMERS:
-            self.text_encoder = TextEncoder(config, device)
-        else:
-            self.text_encoder = None
 
 
         init_weights = []
@@ -933,8 +932,6 @@ class FiveComponentModel(nn.Module):
             )
 
         print(f"  Total input dim: {total_dim}")
-
-        config.text_dim = original_text_dim
 
         print(f"\n✓ FiveComponentModel initialized")
         print(f"  Component 1 (Temporal):    {'✓' if config.use_temporal else '✗'} -> {config.temporal_dim}d")
@@ -1243,8 +1240,8 @@ class StoryDataProcessor:
                     actor_text_emb
             ])
             actor_features.append(features)
-        text_dim = self.text_model.get_sentence_embedding_dimension()
-        actor_features = torch.stack(actor_features) if actor_features else torch.zeros(0, 2 + 384)
+        text_dim = self.text_model.get_sentence_embedding_dimension() if self.text_model is not None else 384
+        actor_features = torch.stack(actor_features) if actor_features else torch.zeros(0, 2 + text_dim)
 
         # ====== COREFERENCE GRAPH ======
         num_actors = len(story.actors)
