@@ -892,6 +892,30 @@ class FiveComponentModel(nn.Module):
             self.semantic_encoder = None
 
 
+        # === VERSION EXPERIMENT 1 (TEXT INSIDE OF FUSION) ===
+        # init_weights = []
+        # if self.temporal_encoder is not None:
+        #     init_weights.append(1.0)
+        # if self.logical_encoder is not None:
+        #     init_weights.append(2.0)  # logical (most important!)
+        # if self.participant_encoder is not None:
+        #     init_weights.append(1.0)
+        # if self.semantic_encoder is not None:
+        #     init_weights.append(1.0)
+        # if self.text_encoder is not None:
+        #     init_weights.append(1.0)
+        #
+        # self.component_weights = nn.Parameter(torch.tensor(init_weights, dtype=torch.float32))
+        #
+        # total_dim = config.total_component_dim()
+        # self.fusion = nn.Sequential(
+        #     nn.Dropout(config.dropout),
+        #     nn.Linear(total_dim, config.hidden_dim),
+        #     nn.ReLU(),
+        #     nn.Dropout(config.dropout),
+        #     nn.Linear(config.hidden_dim, config.output_dim),
+        # )
+
         init_weights = []
         if self.temporal_encoder is not None:
             init_weights.append(1.0)
@@ -901,20 +925,24 @@ class FiveComponentModel(nn.Module):
             init_weights.append(1.0)
         if self.semantic_encoder is not None:
             init_weights.append(1.0)
-        if self.text_encoder is not None:
-            init_weights.append(1.0)
 
-        self.component_weights = nn.Parameter(torch.tensor(init_weights, dtype=torch.float32))
-
-        # new fusion layer
-        total_dim = config.total_component_dim()
-        self.fusion = nn.Sequential(
-            nn.Dropout(config.dropout),
-            nn.Linear(total_dim, config.hidden_dim),
-            nn.ReLU(),
-            nn.Dropout(config.dropout),
-            nn.Linear(config.hidden_dim, config.output_dim),
+        self.component_weights = nn.Parameter(
+            torch.tensor(init_weights if init_weights else [1.0], dtype=torch.float32)
         )
+
+        self.drs_text_weights = nn.Parameter(torch.tensor([0.0, 1.0], dtype=torch.float32))
+
+        total_dim = config.total_component_dim() - (config.text_dim if self.text_encoder is not None else 0)
+        if total_dim > 0:
+            self.fusion = nn.Sequential(
+                nn.Dropout(config.dropout),
+                nn.Linear(total_dim, config.hidden_dim),
+                nn.ReLU(),
+                nn.Dropout(config.dropout),
+                nn.Linear(config.hidden_dim, config.output_dim),
+            )
+        else:
+            self.fusion = None
 
         # Temperature scaling (fixed by default; learnable only when requested)
         if config.temperature <= 0:
@@ -1000,27 +1028,53 @@ class FiveComponentModel(nn.Module):
             )
             components.append(semantic_emb)
 
-        # Component 5: Text
+        # === VERSION EXPERIMENT 1 (TEXT INSIDE OF FUSION) ===
+        # if self.text_encoder is not None:
+        #     text_emb = self.text_encoder(story_data['text'])
+        #     components.append(text_emb)
+        #
+        # weights = F.softmax(self.component_weights, dim=0)
+        # weighted_components = []
+        # for i, comp in enumerate(components):
+        #     if comp.is_inference():
+        #         comp = comp.clone()
+        #     weighted_components.append(comp * weights[i])
+        #
+        # combined = torch.cat(weighted_components, dim=-1)
+        # output = self.fusion(combined)
+        # output = F.normalize(output, p=2, dim=-1)
+        # return output, weights
+
+        # === VERSION EXPERIMENT 2 (TEXT PURE CONCATENATED)  ===
+        weights = F.softmax(self.component_weights, dim=0)
+
+        drs_emb = None
+        if len(components) > 0 and self.fusion is not None:
+            weighted_components = []
+            for i, comp in enumerate(components):
+                if comp.is_inference():
+                    comp = comp.clone()
+                weighted_components.append(comp * weights[i])
+            combined = torch.cat(weighted_components, dim=-1)
+            drs_emb = F.normalize(self.fusion(combined), p=2, dim=-1)
+
+        text_emb = None
         if self.text_encoder is not None:
             text_emb = self.text_encoder(story_data['text'])
-            components.append(text_emb)
+            if text_emb.is_inference():
+                text_emb = text_emb.clone()
+            text_emb = F.normalize(text_emb, p=2, dim=-1)
 
-        # Apply learnable component weights
-        weights = F.softmax(self.component_weights, dim=0)
-        weighted_components = []
-        for i, comp in enumerate(components):
-            # Clone inference tensors (e.g., from frozen SBERT)
-            if comp.is_inference():
-                comp = comp.clone()
-            weighted_components.append(comp * weights[i])
+        if drs_emb is not None and text_emb is not None:
+            mix = F.softmax(self.drs_text_weights, dim=0)
+            output = torch.cat([drs_emb * mix[0], text_emb * mix[1]], dim=-1)
+            output = F.normalize(output, p=2, dim=-1)
+        elif text_emb is not None:
+            output = text_emb
+        else:
+            output = drs_emb
 
-        # Concatenate and fuse
-        combined = torch.cat(weighted_components, dim=-1)
-        output = self.fusion(combined)
-
-        output = F.normalize(output, p=2, dim=-1)
-        return output, weights  # Return weights for analysis
-
+        return output, weights
     def get_temperature(self) -> torch.Tensor:
         """Return strictly positive temperature tensor."""
         if self.learnable_temperature:

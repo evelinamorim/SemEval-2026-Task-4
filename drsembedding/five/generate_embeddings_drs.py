@@ -77,76 +77,88 @@ class InferenceModel:
         self.device = device
         self.model.eval()
 
+    # === VERSION EXPERIMENT 1 (TEXT INSIDE OF FUSION) ===
+    # @torch.no_grad()
+    # def encode_single_story(self, text: str, story_graph: StoryGraph) -> np.ndarray:
+    #     """
+    #     Encode a single story using the same logic as model.encode_story().
+    #     """
+    #     # Process story data
+    #     story_data = self.processor.process_story(story_graph, text, self.device)
+
+    #     components = []
+    #     event_hidden = None
+    #     actor_hidden = None
+
+    #     # Component 1: Temporal
+    #     if self.model.temporal_encoder is not None:
+    #         temp_emb, event_hidden = self.model.temporal_encoder(
+    #             story_data['event_features'],
+    #             story_data['temporal_adjacency'],
+    #             story_data['temporal_edge_types'],
+    #         )
+    #         components.append(temp_emb)
+
+    #     # Component 2: Logical
+    #     if self.model.logical_encoder is not None:
+    #         log_emb = self.model.logical_encoder(
+    #             story_data['event_type_dist'],
+    #             story_data['verbnet_indices'],
+    #             story_data['predicate_multihot'],
+    #         )
+    #         components.append(log_emb)
+
+    #     # Component 3: Participant
+    #     if self.model.participant_encoder is not None:
+    #         part_emb, actor_hidden = self.model.participant_encoder(
+    #             story_data['actor_features'],
+    #             story_data['coref_adjacency'],
+    #         )
+    #         components.append(part_emb)
+
+    #     # Component 4: Semantic
+    #     if self.model.semantic_encoder is not None and event_hidden is not None and actor_hidden is not None:
+    #         # Only compute if we have both event and actor representations
+    #         if event_hidden.size(0) > 0 and actor_hidden.size(0) > 0:
+    #             sem_emb = self.model.semantic_encoder(
+    #                 event_hidden,
+    #                 actor_hidden,
+    #                 story_data['semantic_edges'],
+    #                 story_data['event_id_to_idx'],
+    #                 story_data['actor_id_to_idx'],
+    #             )
+    #             components.append(sem_emb)
+
+    #     # Component 5: Text
+    #     if self.model.text_encoder is not None:
+    #         text_emb = self.model.text_encoder(story_data['text'])
+    #         components.append(text_emb)
+
+    #     # Apply learnable component weights (same as encode_story)
+    #     weights = F.softmax(self.model.component_weights, dim=0)
+    #     weighted_components = []
+    #     for i, comp in enumerate(components):
+    #         # Clone inference tensors (e.g., from frozen SBERT)
+    #         if comp.is_inference():
+    #             comp = comp.clone()
+    #         weighted_components.append(comp * weights[i])
+
+    #     # Concatenate and fuse
+    #     combined = torch.cat(weighted_components, dim=-1)
+    #     embedding = self.model.fusion(combined)
+
+    #     embedding = F.normalize(embedding, p=2, dim=-1)
+    #     return embedding.cpu().numpy()
+
+     # === VERSION EXPERIMENT 2 (TEXT PURE CONCATENATED)  ===
+
     @torch.no_grad()
     def encode_single_story(self, text: str, story_graph: StoryGraph) -> np.ndarray:
         """
-        Encode a single story using the same logic as model.encode_story().
+        Encode a single story delegating directly to model.encode_story().
         """
-        # Process story data
         story_data = self.processor.process_story(story_graph, text, self.device)
-
-        components = []
-        event_hidden = None
-        actor_hidden = None
-
-        # Component 1: Temporal
-        if self.model.temporal_encoder is not None:
-            temp_emb, event_hidden = self.model.temporal_encoder(
-                story_data['event_features'],
-                story_data['temporal_adjacency'],
-                story_data['temporal_edge_types'],
-            )
-            components.append(temp_emb)
-
-        # Component 2: Logical
-        if self.model.logical_encoder is not None:
-            log_emb = self.model.logical_encoder(
-                story_data['event_type_dist'],
-                story_data['verbnet_indices'],
-                story_data['predicate_multihot'],
-            )
-            components.append(log_emb)
-
-        # Component 3: Participant
-        if self.model.participant_encoder is not None:
-            part_emb, actor_hidden = self.model.participant_encoder(
-                story_data['actor_features'],
-                story_data['coref_adjacency'],
-            )
-            components.append(part_emb)
-
-        # Component 4: Semantic
-        if self.model.semantic_encoder is not None and event_hidden is not None and actor_hidden is not None:
-            # Only compute if we have both event and actor representations
-            if event_hidden.size(0) > 0 and actor_hidden.size(0) > 0:
-                sem_emb = self.model.semantic_encoder(
-                    event_hidden,
-                    actor_hidden,
-                    story_data['semantic_edges'],
-                    story_data['event_id_to_idx'],
-                    story_data['actor_id_to_idx'],
-                )
-                components.append(sem_emb)
-
-        # Component 5: Text
-        if self.model.text_encoder is not None:
-            text_emb = self.model.text_encoder(story_data['text'])
-            components.append(text_emb)
-
-        # Apply learnable component weights (same as encode_story)
-        weights = F.softmax(self.model.component_weights, dim=0)
-        weighted_components = []
-        for i, comp in enumerate(components):
-            # Clone inference tensors (e.g., from frozen SBERT)
-            if comp.is_inference():
-                comp = comp.clone()
-            weighted_components.append(comp * weights[i])
-
-        # Concatenate and fuse
-        combined = torch.cat(weighted_components, dim=-1)
-        embedding = self.model.fusion(combined)
-
-        embedding = F.normalize(embedding, p=2, dim=-1)
+        embedding, _ = self.model.encode_story(story_data)
         return embedding.cpu().numpy()
 
 
